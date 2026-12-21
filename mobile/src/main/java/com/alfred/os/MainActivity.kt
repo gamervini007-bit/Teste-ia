@@ -52,6 +52,7 @@ import android.util.Base64
 
 class MainActivity : FragmentActivity() {
  private val prefs by lazy { getSharedPreferences("alfred", MODE_PRIVATE) }
+ private val workoutStore by lazy { WorkoutStore(this) }
  private var command by mutableStateOf("")
  private var unlocked by mutableStateOf(false)
  private var message by mutableStateOf("")
@@ -342,7 +343,12 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     }
-                    "Agenda","Treino" -> {
+                    "Treino" -> {
+                        val records=remember(revision,wearRevision){load("train")}
+                        val legacy=remember(records){(0 until records.length()).map{records.optString(it)}.filter{it.isNotBlank()&&!it.startsWith("Treino guiado · ")}}
+                        WorkoutDashboard(workoutStore,legacy,{summary->add("train",summary);message="Sessão salva."},{note->add("train",note);message="Registro salvo."})
+                    }
+                    "Agenda" -> {
                         val isAgenda=page=="Agenda"
                         val name=if(isAgenda)"agenda" else "train"
                         val a=remember(revision,name,wearRevision){load(name)}
@@ -620,18 +626,22 @@ class MainActivity : FragmentActivity() {
  }
 
  @Composable private fun Dock(page:String,go:(String)->Unit){
-    val tabs=listOf("Início","Agenda","Cofre","IA")
+    val tabs=listOf("Início","Agenda","Treino","Cofre","IA")
     val shape=RoundedCornerShape(28.dp)
     Row(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0xff2c3037).copy(alpha=.90f),Color(0xff181a1f).copy(alpha=.92f))))
         .border(1.dp,Color(0xff454a54),shape).padding(5.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
         tabs.forEach{tab->
             val selected=tab==page
             val highlight by animateFloatAsState(if(selected)1f else 0f,tween(220),label="dock")
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(23.dp))
-                .background(Color(0xff747b87).copy(alpha=highlight*.28f)).clickable(role=Role.Tab){go(tab)}.padding(vertical=10.dp),
+            val tone=lerp(muted,ink,highlight)
+            val tabShape=RoundedCornerShape(23.dp)
+            Column(Modifier.weight(1f).clip(tabShape)
+                .background(Brush.verticalGradient(listOf(lerp(Color(0xff2a3039),Color(0xfff1f3f7),highlight),lerp(Color(0xff15191f),Color(0xffb8c0ca),highlight))))
+                .border(1.dp,lerp(Color(0xff3c434d),Color(0xfff0f4fa),highlight),tabShape)
+                .clickable(role=Role.Tab){go(tab)}.padding(vertical=10.dp),
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Glyph(tab,Modifier.size(21.dp),if(selected)silver else muted)
-                Text(tab,fontSize=10.sp,color=if(selected)silver else muted,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
+                Glyph(tab,Modifier.size(20.dp),tone)
+                Text(tab,fontSize=9.sp,color=tone,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,maxLines=1)
             }
         }
     }
