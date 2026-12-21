@@ -52,6 +52,7 @@ import android.util.Base64
 
 class MainActivity : FragmentActivity() {
  private val prefs by lazy { getSharedPreferences("alfred", MODE_PRIVATE) }
+ private val aiController by lazy { AiController(this) }
  private var command by mutableStateOf("")
  private var unlocked by mutableStateOf(false)
  private var message by mutableStateOf("")
@@ -244,7 +245,7 @@ class MainActivity : FragmentActivity() {
             t.startsWith("agende ") -> { go("Agenda"); openCalendar(input.substringAfter(' ')); message="Confirme o compromisso na agenda." }
             t.contains("treino") -> go("Treino")
             t.contains("sono") -> go("Saúde")
-            t.contains("token")||t.contains("ia") -> go("IA")
+            t.contains("token")||t=="ia"||t.contains("chatgpt")||t.contains("gemini")||t.contains("claude") -> go("IA")
             else -> message="Comandos locais: agenda, saldo, treino e sono."
         }
         command=""; focus.clearFocus()
@@ -290,7 +291,7 @@ class MainActivity : FragmentActivity() {
                             Tile("Saúde","Offline","Conectar futuramente",Modifier.weight(1f)){go("Saúde")}
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            Tile("IA","Local","Comandos do Alfred",Modifier.weight(1f)){go("IA")}
+                            Tile("IA","3 modelos","Central de inteligência",Modifier.weight(1f)){go("IA")}
                             Tile("Sistema","Build "+version,"Atualizações",Modifier.weight(1f)){go("Sistema")}
                         }
                     }
@@ -409,15 +410,7 @@ class MainActivity : FragmentActivity() {
                             Text("Integração ainda não disponível. Nenhum dado de saúde foi importado.",color=muted,fontSize=14.sp)
                         }
                     }
-                    "IA" -> {
-                        PageTitle("Inteligência","Assistente pessoal")
-                        Section {
-                            Glyph("IA",Modifier.size(32.dp),silver)
-                            Text("Comandos locais",fontSize=20.sp,color=silver,fontWeight=FontWeight.SemiBold)
-                            Text("Experimente pedir para abrir o cofre, registrar um compromisso ou acessar seus treinos.",color=muted,fontSize=14.sp)
-                            Text("A integração com modelos de IA ainda está pendente.",color=muted,fontSize=13.sp)
-                        }
-                    }
+                    "IA" -> { AiHub(aiController) }
                     "Sistema" -> {
                         PageTitle("Sistema","Configurações e manutenção")
 
@@ -467,7 +460,7 @@ class MainActivity : FragmentActivity() {
         if(message.isNotBlank()){
             Text(message,color=accent,fontSize=12.sp,modifier=Modifier.fillMaxWidth().padding(bottom=8.dp))
         }
-        if(page=="Início"||page=="IA"){
+        if(page=="Início"){
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(panel).border(1.dp,rim,RoundedCornerShape(24.dp)).padding(5.dp),
                 verticalAlignment=Alignment.CenterVertically){
                 TextField(command,{command=it},modifier=Modifier.weight(1f),singleLine=true,
@@ -549,7 +542,7 @@ class MainActivity : FragmentActivity() {
  }
 
  @Composable private fun Dock(page:String,go:(String)->Unit){
-    val tabs=listOf("Início","Agenda","Cofre","Sistema")
+    val tabs=listOf("Início","Agenda","Cofre","IA")
     val shape=RoundedCornerShape(28.dp)
     Row(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0xff2c3037),Color(0xff181a1f))))
         .border(1.dp,Color(0xff454a54),shape).padding(5.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
