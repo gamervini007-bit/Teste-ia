@@ -52,7 +52,6 @@ import android.util.Base64
 
 class MainActivity : FragmentActivity() {
  private val prefs by lazy { getSharedPreferences("alfred", MODE_PRIVATE) }
- private val aiController by lazy { AiController(this) }
  private var command by mutableStateOf("")
  private var unlocked by mutableStateOf(false)
  private var message by mutableStateOf("")
@@ -63,7 +62,7 @@ class MainActivity : FragmentActivity() {
  private fun save(name:String, a:JSONArray) { var raw=a.toString(); if(name=="money"){val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());raw=Base64.encodeToString(c.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(c.doFinal(raw.toByteArray()),Base64.NO_WRAP)};prefs.edit().putString(name,raw).apply() }
  private fun auth(){ BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback(){override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){unlocked=true};override fun onAuthenticationError(code:Int,err:CharSequence){message=err.toString()}}).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Cofre ALFRED").setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()) }
  override fun onStop(){super.onStop();unlocked=false}
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);checkUpdate();getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("brief","Alfred",NotificationManager.IMPORTANCE_DEFAULT));setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xffc5c7ca),background=Color(0xff08090a),surface=Color(0xff181a1c),onBackground=Color.White,onSurface=Color.White,onPrimary=Color.Black)){Surface(color=Color(0xff08090a),contentColor=Color.White){Screen()}}}}
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);removeLegacyAiCredentials();checkUpdate();getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("brief","Alfred",NotificationManager.IMPORTANCE_DEFAULT));setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xffc5c7ca),background=Color(0xff08090a),surface=Color(0xff181a1c),onBackground=Color.White,onSurface=Color.White,onPrimary=Color.Black)){Surface(color=Color(0xff08090a),contentColor=Color.White){Screen()}}}}
  private fun notifyTest(){if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),7);return};getSystemService(NotificationManager::class.java).notify(1,Notification.Builder(this,"brief").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("ALFRED").setContentText("Seu centro de comando está ativo.").setVisibility(Notification.VISIBILITY_PRIVATE).build())}
 
 
@@ -291,7 +290,7 @@ class MainActivity : FragmentActivity() {
                             Tile("Saúde","Offline","Conectar futuramente",Modifier.weight(1f)){go("Saúde")}
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            Tile("IA","3 modelos","Central de inteligência",Modifier.weight(1f)){go("IA")}
+                            Tile("IA","3 apps","Acesso rápido",Modifier.weight(1f)){go("IA")}
                             Tile("Sistema","Build "+version,"Atualizações",Modifier.weight(1f)){go("Sistema")}
                         }
                     }
@@ -410,7 +409,7 @@ class MainActivity : FragmentActivity() {
                             Text("Integração ainda não disponível. Nenhum dado de saúde foi importado.",color=muted,fontSize=14.sp)
                         }
                     }
-                    "IA" -> { AiHub(aiController) }
+                    "IA" -> { AiShortcutsPage() }
                     "Sistema" -> {
                         PageTitle("Sistema","Configurações e manutenção")
 
@@ -478,6 +477,72 @@ class MainActivity : FragmentActivity() {
         Dock(page,{go(it)})
         Spacer(Modifier.height(10.dp))
     }
+ }
+
+
+ private data class AiShortcut(val name:String,val maker:String,val pkg:String,val url:String,val initial:String,val tint:Color)
+ private val aiShortcuts=listOf(
+    AiShortcut("ChatGPT","OpenAI","com.openai.chatgpt","https://chatgpt.com/","G",Color(0xffa6e3c0)),
+    AiShortcut("Gemini","Google","com.google.android.apps.bard","https://gemini.google.com/","✦",Color(0xffa6c6ff)),
+    AiShortcut("Claude","Anthropic","com.anthropic.claude","https://claude.ai/","C",Color(0xffedbb9d))
+ )
+ private fun removeLegacyAiCredentials(){
+    if(prefs.getBoolean("ai_api_removed",false))return
+    val deleted=runCatching{
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        if(ks.containsAlias("alfred-ai-credentials"))ks.deleteEntry("alfred-ai-credentials")
+        !ks.containsAlias("alfred-ai-credentials")
+    }.getOrDefault(false)
+    val cleared=runCatching{
+        val ok=getSharedPreferences("alfred_ai",MODE_PRIVATE).edit().clear().commit()
+        if(ok)deleteSharedPreferences("alfred_ai")
+        ok
+    }.getOrDefault(false)
+    if(deleted&&cleared)prefs.edit().putBoolean("ai_api_removed",true).apply()
+ }
+ private fun openAiApp(shortcut:AiShortcut){
+    val opened=runCatching{
+        val launch=packageManager.getLaunchIntentForPackage(shortcut.pkg)
+        if(launch==null)false else {startActivity(launch);true}
+    }.getOrDefault(false)
+    if(!opened)try{
+        startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(shortcut.url)))
+    }catch(_:Exception){message="Não foi possível abrir "+shortcut.name+"."}
+ }
+ @Composable private fun AiShortcutsPage(){
+    PageTitle("Inteligência","Seus aplicativos de IA")
+    Section{
+        aiShortcuts.forEachIndexed{i,shortcut->
+            val source=remember{MutableInteractionSource()}
+            val pressed by source.collectIsPressedAsState()
+            val scale by animateFloatAsState(if(pressed).97f else 1f,spring(dampingRatio=.8f,stiffness=400f),label="shortcut")
+            val installedIcon=remember(shortcut.pkg){
+                runCatching{
+                    val drawable=packageManager.getApplicationIcon(shortcut.pkg)
+                    val bitmap=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888)
+                    drawable.setBounds(0,0,96,96)
+                    drawable.draw(android.graphics.Canvas(bitmap))
+                    bitmap.asImageBitmap()
+                }.getOrNull()
+            }
+            Row(Modifier.fillMaxWidth().graphicsLayer{scaleX=scale;scaleY=scale}.clip(RoundedCornerShape(16.dp))
+                .clickable(interactionSource=source,indication=null,role=Role.Button,onClickLabel="Abrir "+shortcut.name){openAiApp(shortcut)}
+                .padding(vertical=10.dp,horizontal=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xff252930))
+                    .border(1.dp,rim,RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
+                    if(installedIcon!=null)Image(installedIcon,contentDescription=null,modifier=Modifier.fillMaxSize())
+                    else Text(shortcut.initial,color=shortcut.tint,fontSize=26.sp,fontWeight=FontWeight.Bold)
+                }
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Text(shortcut.name,color=silver,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                    Text(shortcut.maker,color=muted,fontSize=12.sp)
+                }
+                Text("↗",color=muted,fontSize=22.sp)
+            }
+            if(i<aiShortcuts.lastIndex)HorizontalDivider(color=rim)
+        }
+    }
+    Text("Abre o aplicativo oficial instalado ou o site no navegador. Nenhuma chave de API é necessária.",color=muted,fontSize=12.sp)
  }
 
  @Composable private fun PageTitle(title:String,subtitle:String){
