@@ -1,6 +1,13 @@
 package com.alfred.os
 import android.app.*
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.content.ContentUris
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.provider.CalendarContract
+import com.google.android.gms.wearable.*
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +65,148 @@ class MainActivity : FragmentActivity() {
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);checkUpdate();getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("brief","Alfred",NotificationManager.IMPORTANCE_DEFAULT));setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xffc5c7ca),background=Color(0xff08090a),surface=Color(0xff181a1c),onBackground=Color.White,onSurface=Color.White,onPrimary=Color.Black)){Surface(color=Color(0xff08090a),contentColor=Color.White){Screen()}}}}
  private fun notifyTest(){if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),7);return};getSystemService(NotificationManager::class.java).notify(1,Notification.Builder(this,"brief").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("ALFRED").setContentText("Seu centro de comando está ativo.").setVisibility(Notification.VISIBILITY_PRIVATE).build())}
 
+
+ private data class CalendarEntry(val title:String,val begin:Long,val end:Long,val allDay:Boolean)
+ private var calendarAllowed by mutableStateOf(false)
+ private var calendarBusy by mutableStateOf(false)
+ private var calendarError by mutableStateOf(false)
+ private var calendarEvents by mutableStateOf<List<CalendarEntry>>(emptyList())
+ private var shareCalendar by mutableStateOf(false)
+ private var wearStatus by mutableStateOf("Procurando Galaxy Watch")
+ private var wearReachable by mutableStateOf(false)
+ private var wearRevision by mutableIntStateOf(0)
+ private var calendarGeneration=0
+ private var observerRegistered=false
+ private var active=false
+ private val observer=object:ContentObserver(Handler(Looper.getMainLooper())){
+    override fun onChange(selfChange:Boolean){ if(active)refreshCalendar() }
+ }
+ private val calendarPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ granted ->
+    if(!granted&&shareCalendar){shareCalendar=false;prefs.edit().putBoolean("share_calendar_wear",false).apply()}
+    refreshCalendar()
+ }
+ private val wearListener=DataClient.OnDataChangedListener { events ->
+    for(event in events) if(event.type==DataEvent.TYPE_CHANGED) importWorkout(event.dataItem)
+ }
+ private val capabilityListener=CapabilityClient.OnCapabilityChangedListener {
+    showWearNodes(it.nodes)
+    if(it.nodes.isNotEmpty() && shareCalendar) refreshCalendar()
+ }
+ private fun connectCalendar(){
+    if(checkSelfPermission(android.Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED)refreshCalendar()
+    else calendarPermission.launch(android.Manifest.permission.READ_CALENDAR)
+ }
+ private fun openCalendar(title:String){
+    try{
+        startActivity(Intent(Intent.ACTION_INSERT,CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE,title.trim()))
+    }catch(e:Exception){message="Nenhum aplicativo de agenda disponível."}
+ }
+ private fun formatEvent(e:CalendarEntry):String {
+    val locale=Locale("pt","BR")
+    val f=java.text.SimpleDateFormat(if(e.allDay)"EEE, dd MMM" else "EEE, dd MMM · HH:mm",locale)
+    if(e.allDay)f.timeZone=java.util.TimeZone.getTimeZone("UTC")
+    return f.format(java.util.Date(e.begin))+(if(e.allDay)" · Dia inteiro" else "")
+ }
+ private fun refreshCalendar(){
+    calendarAllowed=checkSelfPermission(android.Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED
+    val generation=++calendarGeneration
+    if(!calendarAllowed){
+        calendarEvents=emptyList();calendarBusy=false
+        if(observerRegistered){contentResolver.unregisterContentObserver(observer);observerRegistered=false}
+        publishCalendar();return
+    }
+    if(active&&!observerRegistered){
+        try{contentResolver.registerContentObserver(CalendarContract.Events.CONTENT_URI,true,observer);observerRegistered=true}catch(_:Exception){}
+    }
+    calendarBusy=true;calendarError=false
+    Thread{
+        val events=mutableListOf<CalendarEntry>()
+        var failed=false
+        try{
+            val now=System.currentTimeMillis()
+            val uri=CalendarContract.Instances.CONTENT_URI.buildUpon()
+            ContentUris.appendId(uri,now)
+            ContentUris.appendId(uri,now+14L*24*60*60*1000)
+            val projection=arrayOf(CalendarContract.Instances.TITLE,CalendarContract.Instances.BEGIN,CalendarContract.Instances.END,CalendarContract.Instances.ALL_DAY)
+            contentResolver.query(uri.build(),projection,CalendarContract.Calendars.VISIBLE+" = 1",null,CalendarContract.Instances.BEGIN+" ASC")?.use{c->
+                while(c.moveToNext()&&events.size<30){
+                    events.add(CalendarEntry((c.getString(0)?:"Compromisso").take(160),c.getLong(1),c.getLong(2),c.getInt(3)==1))
+                }
+            } ?: run{failed=true}
+        }catch(_:Exception){failed=true}
+        runOnUiThread{
+            if(generation==calendarGeneration&&!isDestroyed){
+                calendarBusy=false;calendarError=failed;calendarEvents=if(failed)emptyList() else events
+                publishCalendar()
+            }
+        }
+    }.start()
+ }
+ private fun publishCalendar(){
+    val enabled=shareCalendar&&calendarAllowed&&!calendarError
+    val arr=JSONArray()
+    if(enabled)calendarEvents.take(12).forEach{e->
+        arr.put(JSONObject().put("title",e.title).put("begin",e.begin).put("end",e.end).put("allDay",e.allDay).put("when",formatEvent(e)))
+    }
+    val payload=JSONObject().put("enabled",enabled).put("events",arr).put("synced",System.currentTimeMillis())
+    Wearable.getDataClient(this).putDataItem(PutDataRequest.create("/alfred/calendar").setData(payload.toString().toByteArray(Charsets.UTF_8)).setUrgent())
+        .addOnFailureListener{ if(shareCalendar)wearStatus="Sincronização indisponível; tente novamente." }
+ }
+ private fun setSharing(value:Boolean){
+    shareCalendar=value
+    prefs.edit().putBoolean("share_calendar_wear",value).apply()
+    if(value)refreshCalendar() else publishCalendar()
+ }
+ private fun showWearNodes(nodes:Set<Node>){
+    wearReachable=nodes.isNotEmpty()
+    wearStatus=if(wearReachable)nodes.joinToString(", "){it.displayName} else "Nenhum ALFRED encontrado no relógio"
+ }
+ private fun refreshWear(){
+    Wearable.getCapabilityClient(this).getCapability("alfred_watch",CapabilityClient.FILTER_REACHABLE)
+        .addOnSuccessListener{showWearNodes(it.nodes)}
+        .addOnFailureListener{wearReachable=false;wearStatus="Wear OS indisponível"}
+    Wearable.getDataClient(this).dataItems.addOnSuccessListener{buffer->
+        try{for(item in buffer)importWorkout(item)}finally{buffer.release()}
+    }
+ }
+ private fun importWorkout(item:DataItem){
+    val path=item.uri.path?:return
+    if(!path.startsWith("/alfred/workouts/"))return
+    val id=path.substringAfterLast('/')
+    if(id.isBlank()||id.length>60)return
+    try{
+        val raw=item.data?:return
+        val data=JSONObject(String(raw,Charsets.UTF_8))
+        val seconds=data.optLong("seconds",-1)
+        if(seconds !in 1L..86400L)return
+        val seen=prefs.getStringSet("wear_workout_ids",emptySet())?.toMutableSet()?:mutableSetOf()
+        if(!seen.contains(id)){
+            val a=load("train")
+            val duration=if(seconds>=3600) "%dh %02dmin".format(seconds/3600,(seconds%3600)/60) else "%dmin %02ds".format(seconds/60,seconds%60)
+            a.put("Galaxy Watch · "+duration)
+            seen.add(id)
+            if(!prefs.edit().putString("train",a.toString()).putStringSet("wear_workout_ids",seen).commit())return
+            wearRevision++
+        }
+        Wearable.getDataClient(this).deleteDataItems(item.uri)
+    }catch(_:Exception){}
+ }
+ override fun onResume(){
+    super.onResume();active=true
+    shareCalendar=prefs.getBoolean("share_calendar_wear",false)
+    Wearable.getDataClient(this).addListener(wearListener)
+    Wearable.getCapabilityClient(this).addListener(capabilityListener,"alfred_watch")
+    refreshCalendar();refreshWear()
+ }
+ override fun onPause(){
+    active=false
+    if(observerRegistered){contentResolver.unregisterContentObserver(observer);observerRegistered=false}
+    Wearable.getDataClient(this).removeListener(wearListener)
+    Wearable.getCapabilityClient(this).removeListener(capabilityListener,"alfred_watch")
+    super.onPause()
+ }
+
  private val ink = Color(0xff08090b)
  private val panel = Color(0xff17191d)
  private val muted = Color(0xffa0a5af)
@@ -92,7 +241,7 @@ class MainActivity : FragmentActivity() {
         val t=input.lowercase(Locale.ROOT)
         when {
             t.contains("saldo")||t.contains("despesa")||t.contains("econom") -> { go("Cofre"); message="Autentique-se para acessar seus registros." }
-            t.startsWith("agende ") -> { add("agenda",input.substringAfter(' ')); go("Agenda"); message="Compromisso registrado." }
+            t.startsWith("agende ") -> { go("Agenda"); openCalendar(input.substringAfter(' ')); message="Confirme o compromisso na agenda." }
             t.contains("treino") -> go("Treino")
             t.contains("sono") -> go("Saúde")
             t.contains("token")||t.contains("ia") -> go("IA")
@@ -130,8 +279,8 @@ class MainActivity : FragmentActivity() {
                             Spacer(Modifier.weight(1f))
                             Text(java.text.SimpleDateFormat("dd MMM",Locale("pt","BR")).format(java.util.Date()),color=muted,fontSize=12.sp)
                         }
-                        val agenda=remember(revision){load("agenda").length()}
-                        val treino=remember(revision){load("train").length()}
+                        val agenda=remember(revision,calendarEvents){load("agenda").length()+calendarEvents.size}
+                        val treino=remember(revision,wearRevision){load("train").length()}
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                             Tile("Agenda",agenda.toString(),if(agenda==1)"compromisso" else "compromissos",Modifier.weight(1f)){go("Agenda")}
                             Tile("Cofre","Privado","Dados financeiros",Modifier.weight(1f)){go("Cofre")}
@@ -193,10 +342,44 @@ class MainActivity : FragmentActivity() {
                     "Agenda","Treino" -> {
                         val isAgenda=page=="Agenda"
                         val name=if(isAgenda)"agenda" else "train"
-                        val a=remember(revision,name){load(name)}
+                        val a=remember(revision,name,wearRevision){load(name)}
                         PageTitle(page,if(isAgenda)"Organize seu dia" else "Acompanhe seu progresso")
+
+                        if(isAgenda){
+                            Section{
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Glyph("Agenda",Modifier.size(25.dp),silver)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)){
+                                        Text("Agenda do dispositivo",color=silver,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                                        Text(if(calendarAllowed)"Calendários sincronizados no Android" else "Permissão necessária",color=muted,fontSize=12.sp)
+                                    }
+                                }
+                                if(!calendarAllowed){
+                                    Text("Conecte suas agendas do Google ou Samsung que aparecem no calendário do celular.",color=muted,fontSize=13.sp)
+                                    SilverButton("Conectar agenda"){connectCalendar()}
+                                }else{
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                        Text("Próximos 14 dias",color=muted,modifier=Modifier.weight(1f),fontSize=13.sp)
+                                        TextButton(onClick={refreshCalendar()}){Text("Atualizar")}
+                                    }
+                                    if(calendarBusy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+                                    else if(calendarError) Text("Não foi possível ler a agenda.",color=muted,fontSize=14.sp)
+                                    else if(calendarEvents.isEmpty()) Text("Nenhum compromisso encontrado.",color=muted,fontSize=14.sp)
+                                    else calendarEvents.forEachIndexed{i,e->
+                                        Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                            Text(e.title,color=silver,fontSize=15.sp,fontWeight=FontWeight.Medium)
+                                            Text(formatEvent(e),color=muted,fontSize=12.sp)
+                                        }
+                                        if(i<calendarEvents.lastIndex)HorizontalDivider(color=rim)
+                                    }
+                                    OutlinedButton(onClick={openCalendar(desc)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)){Text("Novo evento na agenda")}
+                                }
+                            }
+                        }
+
                         Section {
-                            Text(if(isAgenda)"Novo compromisso" else "Novo treino",color=silver,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+                            Text(if(isAgenda)"Anotação local" else "Novo treino",color=silver,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
                             Field(desc,{desc=it},if(isAgenda)"Compromisso e horário" else "Exercício, carga e repetições")
                             SilverButton("Registrar"){
                                 if(desc.isNotBlank()){add(name,desc.trim());desc="";focus.clearFocus();message="Registro salvo."}
@@ -237,6 +420,28 @@ class MainActivity : FragmentActivity() {
                     }
                     "Sistema" -> {
                         PageTitle("Sistema","Configurações e manutenção")
+
+                        Section{
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Glyph("Sistema",Modifier.size(28.dp),silver)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)){
+                                    Text("Galaxy Watch",fontSize=19.sp,color=silver,fontWeight=FontWeight.SemiBold)
+                                    Text(wearStatus,color=if(wearReachable)Color(0xffa6e3c0) else muted,fontSize=12.sp)
+                                }
+                            }
+                            Text("Instale a versão Wear do ALFRED no relógio emparelhado com este celular.",fontSize=13.sp,color=muted)
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){
+                                    Text("Compartilhar agenda",color=silver,fontSize=15.sp)
+                                    Text("Envia títulos e horários ao relógio. O cofre não é compartilhado.",color=muted,fontSize=12.sp)
+                                }
+                                Switch(checked=shareCalendar,onCheckedChange={value->if(value&&!calendarAllowed){setSharing(true);connectCalendar()}else setSharing(value)})
+                            }
+                            OutlinedButton(onClick={refreshWear();refreshCalendar()},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)){Text("Sincronizar agora")}
+                            Text("Treinos salvos no relógio são importados quando o ALFRED estiver aberto neste celular.",color=muted,fontSize=12.sp)
+                        }
+
                         Section {
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Glyph("Sistema",Modifier.size(30.dp),silver)
