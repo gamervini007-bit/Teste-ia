@@ -77,7 +77,7 @@ class MainActivity : FragmentActivity() {
  private var wearRevision by mutableIntStateOf(0)
  private var calendarGeneration=0
  private var observerRegistered=false
- private var active=false
+ private var active by mutableStateOf(false)
  private val observer=object:ContentObserver(Handler(Looper.getMainLooper())){
     override fun onChange(selfChange:Boolean){ if(active)refreshCalendar() }
  }
@@ -217,6 +217,7 @@ class MainActivity : FragmentActivity() {
 
  @Composable private fun Screen() {
     var page by remember { mutableStateOf("Início") }
+    var backgroundMotion by remember { mutableStateOf(prefs.getBoolean("ambient_motion",true)) }
     var revision by remember { mutableIntStateOf(0) }
     var desc by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
@@ -249,8 +250,10 @@ class MainActivity : FragmentActivity() {
         }
         command=""; focus.clearFocus()
     }
+    Box(Modifier.fillMaxSize().background(ink)){
+    LiquidMetalBackdrop(page,backgroundMotion,active,Modifier.matchParentSize())
     Column(
-        Modifier.fillMaxSize().background(ink).statusBarsPadding().navigationBarsPadding().imePadding()
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
             .padding(horizontal=20.dp)
     ){
         Row(Modifier.fillMaxWidth().padding(top=14.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -412,6 +415,15 @@ class MainActivity : FragmentActivity() {
                     "IA" -> { AiShortcutsPage() }
                     "Sistema" -> {
                         PageTitle("Sistema","Configurações e manutenção")
+                        Section{
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                    Text("Fundo animado",color=silver,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
+                                    Text("Reflexos de metal líquido e transições entre abas.",color=muted,fontSize=12.sp)
+                                }
+                                Switch(checked=backgroundMotion,onCheckedChange={backgroundMotion=it;prefs.edit().putBoolean("ambient_motion",it).apply()})
+                            }
+                        }
 
                         Section{
                             Row(verticalAlignment=Alignment.CenterVertically){
@@ -460,7 +472,7 @@ class MainActivity : FragmentActivity() {
             Text(message,color=accent,fontSize=12.sp,modifier=Modifier.fillMaxWidth().padding(bottom=8.dp))
         }
         if(page=="Início"){
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(panel).border(1.dp,rim,RoundedCornerShape(24.dp)).padding(5.dp),
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(panel.copy(alpha=.91f)).border(1.dp,rim,RoundedCornerShape(24.dp)).padding(5.dp),
                 verticalAlignment=Alignment.CenterVertically){
                 TextField(command,{command=it},modifier=Modifier.weight(1f),singleLine=true,
                     placeholder={Text("Pergunte ao Alfred",fontSize=14.sp,color=muted)},
@@ -476,6 +488,7 @@ class MainActivity : FragmentActivity() {
         }
         Dock(page,{go(it)})
         Spacer(Modifier.height(10.dp))
+    }
     }
  }
 
@@ -553,7 +566,7 @@ class MainActivity : FragmentActivity() {
  }
 
  @Composable private fun Section(content:@Composable ColumnScope.()->Unit){
-    Column(Modifier.fillMaxWidth().clip(panelShape).background(panel).border(1.dp,rim,panelShape).padding(18.dp),
+    Column(Modifier.fillMaxWidth().clip(panelShape).background(panel.copy(alpha=.88f)).border(1.dp,rim,panelShape).padding(18.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp),content=content)
  }
 
@@ -571,7 +584,7 @@ class MainActivity : FragmentActivity() {
 
  @Composable private fun Hero(){
     val shape=RoundedCornerShape(30.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0xff1b2028),Color(0xff0b0d11),Color(0xff101216))))
+    Column(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0xff1b2028).copy(alpha=.86f),Color(0xff0b0d11).copy(alpha=.86f),Color(0xff101216).copy(alpha=.88f))))
         .border(1.dp,Brush.verticalGradient(listOf(Color(0xff646b76),Color(0xff242830))),shape)
         .padding(horizontal=20.dp,vertical=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -590,7 +603,7 @@ class MainActivity : FragmentActivity() {
     val scale by animateFloatAsState(if(pressed).96f else 1f,spring(dampingRatio=.75f,stiffness=400f),label="tilePress")
     val shape=RoundedCornerShape(24.dp)
     Column(modifier.height(126.dp).graphicsLayer{scaleX=scale;scaleY=scale}.clip(shape)
-        .background(Brush.linearGradient(listOf(Color(0xff252a31),Color(0xff16181c),Color(0xff1b1e23))))
+        .background(Brush.linearGradient(listOf(Color(0xff252a31).copy(alpha=.85f),Color(0xff16181c).copy(alpha=.88f),Color(0xff1b1e23).copy(alpha=.88f))))
         .border(1.dp,Brush.linearGradient(listOf(Color(0xff555b64),Color(0xff282b31))),shape)
         .clickable(interactionSource=source,indication=null,role=Role.Button,onClick=onClick).padding(14.dp),
         verticalArrangement=Arrangement.SpaceBetween){
@@ -609,7 +622,7 @@ class MainActivity : FragmentActivity() {
  @Composable private fun Dock(page:String,go:(String)->Unit){
     val tabs=listOf("Início","Agenda","Cofre","IA")
     val shape=RoundedCornerShape(28.dp)
-    Row(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0xff2c3037),Color(0xff181a1f))))
+    Row(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0xff2c3037).copy(alpha=.90f),Color(0xff181a1f).copy(alpha=.92f))))
         .border(1.dp,Color(0xff454a54),shape).padding(5.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
         tabs.forEach{tab->
             val selected=tab==page
