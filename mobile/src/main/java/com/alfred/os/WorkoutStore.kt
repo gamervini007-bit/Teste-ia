@@ -27,8 +27,8 @@ internal class WorkoutStore(context:Context){
     var history by mutableStateOf(readHistory())
         private set
     fun choose(day:Int){selectedDay=day.coerceIn(0,6)}
-    fun setGentle(value:Boolean){gentle=value;prefs.edit().putBoolean("gentle",value).apply()}
-    fun setLowImpact(value:Boolean){lowImpact=value;prefs.edit().putBoolean("low_impact",value).apply()}
+    fun updateGentle(value:Boolean){gentle=value;prefs.edit().putBoolean("gentle",value).apply()}
+    fun updateLowImpact(value:Boolean){lowImpact=value;prefs.edit().putBoolean("low_impact",value).apply()}
     fun start(){
         if(session!=null)return
         val s=GuidedSession(selectedDay,gentle,lowImpact);persist(s)

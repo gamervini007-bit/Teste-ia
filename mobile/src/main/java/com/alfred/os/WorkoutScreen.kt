@@ -148,7 +148,7 @@ private fun timeLabel(seconds:Int)=String.format(java.util.Locale.ROOT,"%02d:%02
                 Text("Começar leve",color=bright,fontWeight=FontWeight.Medium)
                 Caption("Até 2 séries por exercício. Sem ir até a falha.")
             }
-            Switch(checked=store.gentle,onCheckedChange=store::setGentle)
+            Switch(checked=store.gentle,onCheckedChange=store::updateGentle)
         }
         HorizontalDivider(color=rim)
         Row(verticalAlignment=Alignment.CenterVertically){
@@ -156,7 +156,7 @@ private fun timeLabel(seconds:Int)=String.format(java.util.Locale.ROOT,"%02d:%02
                 Text("Cardio de baixo impacto",color=bright,fontWeight=FontWeight.Medium)
                 Caption("Troca corda por bicicleta em ritmo confortável.")
             }
-            Switch(checked=store.lowImpact,onCheckedChange=store::setLowImpact)
+            Switch(checked=store.lowImpact,onCheckedChange=store::updateLowImpact)
         }
         Caption("O PDF é a referência, não uma obrigação. Descanse ou use a sessão de recuperação quando necessário. Comece com carga leve, deixando repetições em reserva. Se houver dor aguda, irradiada, tontura ou mal-estar, pare e procure orientação profissional. Em caso de sintomas ou lesão, valide o treino com um profissional antes de iniciar.")
     }
